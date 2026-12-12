@@ -116,7 +116,7 @@ python midiconvert.py oh-little-town-of-bethlehem.mid --title "O Little Town"
 | Phones cannot find or join the network | Check that the Wi-Fi password has at least 8 characters |
 | No sound | Tap the audio button until it is green, turn the volume up, turn off silent mode, and check that a part is selected |
 | The button says **Tap to Resume Audio** | The phone paused the sound, usually by going to sleep. Tap the button |
-| Phones are slightly out of time with each other | Some delay over Wi-Fi is normal. Keep the phones near the board |
+| Phones are slightly out of time with each other | Phones match their clocks to the board every 10 seconds, so allow a few seconds after opening the page. Bluetooth speakers add their own delay, so use the phone speaker. Keep the phones near the board |
 | The screen is blank or garbled | Check the TFT_eSPI setup above |
 | `build.ps1` "is not digitally signed" | Use the full `powershell -ExecutionPolicy Bypass` command above |
 | The build stops making progress | Press Ctrl+C and try `-Jobs 1 -Detailed`. If the project is on a synced drive such as Google Drive, move it to a local folder |

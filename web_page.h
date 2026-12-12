@@ -51,7 +51,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 
     let audioCtx = null;
     let masterOut = null;
-    const voices = new Set();  // Notes currently sounding
+    const voices = new Set();  // Notes sounding, or waiting for their time
     const selected = new Set(loadParts());
 
     // Saved parts are a convenience only: some captive-portal browsers block storage
@@ -119,6 +119,7 @@ const char index_html[] PROGMEM = R"rawliteral(
     };
 
     function showAudioState() {
+      audioSamples = [];  // The audio clock stops while the sound is paused
       const running = audioCtx.state === 'running';
       enableBtn.innerText = running ? "Audio Enabled ✓" : "Tap to Resume Audio";
       enableBtn.style.background = running ? "#27ae60" : "#c0392b";
@@ -139,11 +140,82 @@ const char index_html[] PROGMEM = R"rawliteral(
     noSleepEl.onended = wakeUp;
     document.addEventListener('click', wakeUp);
 
-    // Fade out the notes of one part, or of every part if none is given
+    // --- Keeping time with the board ---
+    // Phones ask the board for its time, and use the quickest replies to work out how
+    // far apart the two clocks are. Each note says what board time it should sound at.
+    const PINGS_PER_SYNC = 8;
+    const PING_GAP_MS = 50;
+    const SYNC_EVERY_MS = 10000;
+    const CLOCK_DRIFT = 0.0001;     // The most two clocks should drift apart, as a fraction
+    const AUDIO_SAMPLES = 30;
+    const MAX_LATE_S = 0.2;         // Skip notes later than this
+
+    let boardClock = null;          // { offset, roundTrip, takenAt }, all in ms
+    let ping = { id: 0, sentAt: 0 };
+    let pingsLeft = 0;
+    let pingTimer = null;
+    let audioSamples = [];          // Recent gaps between the audio clock and the phone's, in seconds
+
+    // How far out a clock reading could be by now
+    function clockError(reading, now) {
+      return reading.roundTrip / 2 + (now - reading.takenAt) * CLOCK_DRIFT;
+    }
+
+    // The reply is taken to have been sent halfway through the round trip
+    function readClock(sentAt, receivedAt, boardTime) {
+      return { offset: boardTime - (sentAt + receivedAt) / 2, roundTrip: receivedAt - sentAt, takenAt: receivedAt };
+    }
+
+    function betterClock(current, reading) {
+      const now = reading.takenAt;
+      return !current || clockError(reading, now) <= clockError(current, now) ? reading : current;
+    }
+
+    function sendPing() {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      pingsLeft--;
+      ping = { id: ping.id + 1, sentAt: performance.now() };
+      ws.send("sync " + ping.id);
+    }
+
+    function startSync() {
+      clearTimeout(pingTimer);
+      pingsLeft = PINGS_PER_SYNC;
+      sendPing();
+    }
+
+    function onSyncReply(msg, receivedAt) {
+      if (msg.id !== ping.id) return;
+      boardClock = betterClock(boardClock, readClock(ping.sentAt, receivedAt, msg.time));
+      if (pingsLeft > 0) pingTimer = setTimeout(sendPing, PING_GAP_MS);
+    }
+
+    // The audio clock moves in small steps, so the largest recent gap is the most accurate
+    function sampleAudioClock() {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      audioSamples.push(audioCtx.currentTime - performance.now() / 1000);
+      if (audioSamples.length > AUDIO_SAMPLES) audioSamples.shift();
+    }
+
+    function boardToAudioTime(boardTime) {
+      return (boardTime - boardClock.offset) / 1000 + Math.max(...audioSamples);
+    }
+
+    setInterval(startSync, SYNC_EVERY_MS);
+    setInterval(sampleAudioClock, 100);
+
+    // Stop the notes of one part, or of every part if none is given, including any
+    // still waiting for their time
     function silence(part) {
       voices.forEach(voice => {
         if (part && voice.part !== part) return;
         const now = audioCtx.currentTime;
+        if (voice.startAt > now) {
+          voice.gain.disconnect();
+          voice.oscs.forEach(osc => osc.stop());
+          endVoice(voice);
+          return;
+        }
         const level = voice.gain.gain;
         const current = level.value;
         level.cancelScheduledValues(now);
@@ -155,14 +227,19 @@ const char index_html[] PROGMEM = R"rawliteral(
     }
 
     function endVoice(voice) {
+      clearTimeout(voice.showTimer);
       voices.delete(voice);
       // Leave the display alone if this part has already moved on to another note
-      if (![...voices].some(v => v.part === voice.part)) showNote(voice.part, "--");
+      if (![...voices].some(v => v.part === voice.part && v.shown)) showNote(voice.part, "--");
     }
 
-    function playNote(part, midi, durMs) {
-      if (!audioCtx || audioCtx.state !== 'running') return;
+    function playNote(part, midi, durMs, boardTime) {
+      if (!audioCtx || audioCtx.state !== 'running' || !boardClock) return;
+      sampleAudioClock();
       const now = audioCtx.currentTime;
+      const due = boardToAudioTime(boardTime);
+      if (now - due > MAX_LATE_S) return;
+      const start = Math.max(now, due);
       const dur = durMs / 1000.0;
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
 
@@ -174,34 +251,40 @@ const char index_html[] PROGMEM = R"rawliteral(
 
       osc1.type = 'triangle';
       osc2.type = 'sine';
-      osc1.frequency.setValueAtTime(freq, now);
-      osc2.frequency.setValueAtTime(freq * 2, now);
-      octaveGain.gain.setValueAtTime(0.2, now);
+      osc1.frequency.setValueAtTime(freq, start);
+      osc2.frequency.setValueAtTime(freq * 2, start);
+      octaveGain.gain.setValueAtTime(0.2, start);
 
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.45, now + 0.04);
-      gain.gain.linearRampToValueAtTime(0.4, now + Math.max(0.045, dur - 0.06));
-      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.45, start + 0.04);
+      gain.gain.linearRampToValueAtTime(0.4, start + Math.max(0.045, dur - 0.06));
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
 
       osc1.connect(gain);
       osc2.connect(octaveGain);
       octaveGain.connect(gain);
       gain.connect(masterOut);
 
-      const voice = { part, gain, oscs: [osc1, osc2] };
+      const voice = { part, gain, startAt: start, shown: false, oscs: [osc1, osc2] };
       voices.add(voice);
       osc1.onended = () => { gain.disconnect(); if (voices.has(voice)) endVoice(voice); };
-      voice.oscs.forEach(osc => { osc.start(now); osc.stop(now + dur + 0.02); });
+      voice.oscs.forEach(osc => { osc.start(start); osc.stop(start + dur + 0.02); });
 
-      showNote(part, NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1));
+      voice.showTimer = setTimeout(() => {
+        voice.shown = true;
+        showNote(part, NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1));
+      }, (start - now) * 1000);
     }
 
     showParts();
 
     function onMessage(event) {
+      const receivedAt = performance.now();
       const msg = JSON.parse(event.data);
-      if (msg.cmd === "note" && selected.has(msg.part)) {
-        playNote(msg.part, msg.midi, msg.dur);
+      if (msg.cmd === "sync") {
+        onSyncReply(msg, receivedAt);
+      } else if (msg.cmd === "note" && selected.has(msg.part)) {
+        playNote(msg.part, msg.midi, msg.dur, msg.at);
       } else if (msg.cmd === "song") {
         songEl.innerText = msg.title;
         statusEl.innerText = "Connected to Conductor";
@@ -222,7 +305,11 @@ const char index_html[] PROGMEM = R"rawliteral(
         ws.close();
       }
       ws = new WebSocket(`ws://${location.hostname}/ws`);
-      ws.onopen = () => { statusEl.innerText = "Connected to Conductor"; };
+      ws.onopen = () => {
+        statusEl.innerText = "Connected to Conductor";
+        boardClock = null;  // The board may have restarted, or the phone may have slept
+        startSync();
+      };
       ws.onclose = () => {
         silence();
         statusEl.innerText = "Reconnecting...";

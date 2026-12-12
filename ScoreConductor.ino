@@ -23,6 +23,7 @@ extern "C" {
 
 #define QR_APP_SHOW_MS 20000  // Show the app QR code for this long after a phone joins
 #define LOOP_GAP_MS 1500  // Pause before a carol repeats
+#define NOTE_LEAD_MS 250  // Send notes this early, so every phone has them before they are due
 #define MAX_PHONES 10     // The most the ESP32 Wi-Fi network allows
 
 
@@ -158,6 +159,20 @@ void updateScreen() {
   }
 }
 
+// A phone sends "sync <id>" to ask for the board's time. Network code calls this, so a
+// busy loop() does not delay the reply.
+void answerSync(AsyncWebSocketClient *client, const AwsFrameInfo *frame, const uint8_t *data, size_t len) {
+  char text[20];
+  if (!frame->final || frame->index != 0 || frame->len != len || len >= sizeof(text)) return;
+  memcpy(text, data, len);
+  text[len] = '\0';
+  unsigned long id;
+  if (sscanf(text, "sync %lu", &id) != 1) return;
+  char buf[64];
+  snprintf(buf, sizeof(buf), "{\"cmd\":\"sync\",\"id\":%lu,\"time\":%lu}", id, millis());
+  client->text(buf);
+}
+
 void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
   if (type == WS_EVT_CONNECT) {
     char buf[64];
@@ -166,6 +181,8 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventTyp
     screenDirty = true;
   } else if (type == WS_EVT_DISCONNECT) {
     screenDirty = true;
+  } else if (type == WS_EVT_DATA) {
+    answerSync(client, (AwsFrameInfo*)arg, data, len);
   }
 }
 
@@ -280,8 +297,9 @@ void loop() {
     int totalNotes = playlist[currentCarol].count;
     while (nextNoteIndex < totalNotes && activeNotes[nextNoteIndex].startMs <= elapsed) {
       const NoteEvent &n = activeNotes[nextNoteIndex];
-      char buf[64];
-      snprintf(buf, sizeof(buf), "{\"cmd\":\"note\",\"part\":%d,\"midi\":%d,\"dur\":%d}", n.part, n.midiNote, n.durMs);
+      char buf[96];
+      snprintf(buf, sizeof(buf), "{\"cmd\":\"note\",\"part\":%d,\"midi\":%d,\"dur\":%d,\"at\":%lu}",
+               n.part, n.midiNote, n.durMs, playStartTime + n.startMs + NOTE_LEAD_MS);
       ws.textAll(buf);
       nextNoteIndex++;
     }
