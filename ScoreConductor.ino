@@ -19,10 +19,11 @@ extern "C" {
 #define BATTERY_YPOS 102
 
 #define LOOP_GAP_MS 1500  // Pause before a carol repeats
+#define MAX_PHONES 10     // The most the ESP32 Wi-Fi network allows
 
 
 const char* ssid = "Christmas Songs";
-const char* password = "carols";
+const char* password = "carols123";
 
 TFT_eSPI tft = TFT_eSPI();
 DNSServer dnsServer;
@@ -416,7 +417,7 @@ void setup() {
 
   tft.init();
   tft.setRotation(1);
-  WiFi.softAP(ssid, password, 1, 0, 10);
+  WiFi.softAP(ssid, password, 1, 0, MAX_PHONES);
   dnsServer.start(53, "*", WiFi.softAPIP());
   ws.onEvent(onWsEvent);
   server.addHandler(&ws);
@@ -433,7 +434,7 @@ void setup() {
 
 void loop() {
   dnsServer.processNextRequest();
-  ws.cleanupClients();
+  ws.cleanupClients(MAX_PHONES);
 
   if (screenDirty) {
     screenDirty = false;
