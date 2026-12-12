@@ -1,9 +1,9 @@
 """Convert MIDI files into carol_<name>.h headers and rewrite carols.h to list them.
 
-    python midiconvert.py                  Convert every MIDI file in this folder
+    python midiconvert.py                  Convert every MIDI file in the midi folder
     python midiconvert.py silent_night.mid --title "Silent Night"
 
-To remove a carol, delete its .mid and carol_<name>.h files, then run this again.
+To remove a carol, delete its midi/<name>.mid and carol_<name>.h files, then run this again.
 """
 import argparse
 import re
@@ -15,6 +15,7 @@ from pathlib import Path
 import mido
 
 SKETCH_DIR = Path(__file__).resolve().parent
+MIDI_DIR = SKETCH_DIR / "midi"
 DEFAULT_TEMPO = 500000  # 120 BPM, the MIDI default
 NUM_PARTS = 4           # 1=Soprano, 2=Alto, 3=Tenor, 4=Bass
 TYPICAL_PITCH = {1: 70, 2: 64, 3: 57, 4: 50}  # Starting guess for each part
@@ -148,6 +149,12 @@ def find_midi_files(folder):
     return sorted(p for p in folder.rglob("*") if p.suffix.lower() in (".mid", ".midi"))
 
 
+def locate(midi_file):
+    """Allow a file in the midi folder to be given by name alone."""
+    in_midi_dir = MIDI_DIR / midi_file
+    return in_midi_dir if not midi_file.exists() and in_midi_dir.exists() else midi_file
+
+
 def existing_title(header):
     """Return the title in an already generated header, so custom titles survive a re-run."""
     if not header.exists():
@@ -190,7 +197,7 @@ def convert(midi_file, symbol, title=None):
 def parse_args():
     parser = argparse.ArgumentParser(description="Convert MIDI files to ScoreConductor carols")
     parser.add_argument("midi_files", type=Path, nargs="*",
-                        help="MIDI files to convert (default: all in the sketch folder and its subfolders)")
+                        help="MIDI files to convert (default: all in the midi folder)")
     parser.add_argument("--title", help=f"title to display, ideally up to {MAX_TITLE_CHARS} characters "
                                         "(one file only; default: existing title, or the file name)")
     args = parser.parse_args()
@@ -201,9 +208,9 @@ def parse_args():
 
 def main():
     args = parse_args()
-    midi_files = args.midi_files or find_midi_files(SKETCH_DIR)
+    midi_files = [locate(f) for f in args.midi_files] or find_midi_files(MIDI_DIR)
     if not midi_files:
-        print(f"No MIDI files found in {SKETCH_DIR}")
+        print(f"No MIDI files found in {MIDI_DIR}")
 
     failed = False
     converted = set()
