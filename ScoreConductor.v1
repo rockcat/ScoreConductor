@@ -1,0 +1,206 @@
+#include <WiFi.h>
+#include <ESPAsyncWebServer.h>
+#include <TFT_eSPI.h>
+
+// T-Display-S3 Pins
+#define BTN_PLAY 14
+#define TFT_BL   38
+
+const char* ssid = "ScoreNet";
+const char* password = "music1234";
+
+TFT_eSPI tft = TFT_eSPI();
+AsyncWebServer server(80);
+AsyncWebSocket ws("/ws");
+
+struct NoteEvent {
+  uint8_t part;       // 1 to 4
+  uint8_t midiNote;   // MIDI note number (60 = C4)
+  uint16_t startMs;   // Time from start of piece
+  uint16_t durMs;     // Note duration
+};
+
+// Simple 4-part sample score (C major arpeggio / chord progression)
+NoteEvent score[] = {
+  // Part 1 (Melody)
+  {1, 72, 0,    450}, {1, 74, 500,  450}, {1, 76, 1000, 450}, {1, 79, 1500, 900},
+  {1, 77, 2500, 450}, {1, 76, 3000, 450}, {1, 74, 3500, 450}, {1, 72, 4000, 900},
+  // Part 2 (Alto)
+  {2, 67, 0,    950}, {2, 69, 1000, 950}, {2, 65, 2500, 950}, {2, 67, 3500, 1400},
+  // Part 3 (Tenor)
+  {3, 64, 0,    1950}, {3, 62, 2500, 950}, {3, 64, 3500, 1400},
+  // Part 4 (Bass)
+  {4, 48, 0,    1950}, {4, 53, 2500, 950}, {4, 48, 3500, 1400}
+};
+const int numNotes = sizeof(score) / sizeof(score[0]);
+
+bool isPlaying = false;
+unsigned long playStartTime = 0;
+int nextNoteIndex = 0;
+bool lastBtnState = HIGH;
+
+// Embedded HTML/JS Mobile Client
+const char index_html[] PROGMEM = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Score Player</title>
+  <style>
+    body { font-family: sans-serif; background: #121212; color: #fff; text-align: center; padding: 20px; }
+    select, button { font-size: 1.2rem; padding: 12px 20px; margin: 10px; border-radius: 8px; border: none; }
+    button { background: #1db954; color: #fff; font-weight: bold; }
+    #status { margin-top: 20px; color: #aaa; }
+    #noteDisplay { font-size: 3rem; margin-top: 30px; color: #1db954; }
+  </style>
+</head>
+<body>
+  <h2>T-Display Score Player</h2>
+  <label>Select Your Part:</label><br>
+  <select id="partSelect">
+    <option value="1">Part 1 (Melody)</option>
+    <option value="2">Part 2 (Alto)</option>
+    <option value="3">Part 3 (Tenor)</option>
+    <option value="4">Part 4 (Bass)</option>
+  </select><br>
+  <button id="enableBtn">1. Enable Audio</button>
+  <div id="status">Connecting...</div>
+  <div id="noteDisplay">--</div>
+
+  <script>
+    let audioCtx = null;
+    const statusEl = document.getElementById('status');
+    const noteEl = document.getElementById('noteDisplay');
+    const partSelect = document.getElementById('partSelect');
+
+    document.getElementById('enableBtn').onclick = () => {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      document.getElementById('enableBtn').innerText = "Audio Ready ✓";
+      document.getElementById('enableBtn').style.background = "#333";
+    };
+
+    function playNote(midi, durMs) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const dur = durMs / 1000.0;
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.4, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+
+      noteEl.innerText = "MIDI " + midi;
+      setTimeout(() => { noteEl.innerText = "--"; }, durMs);
+    }
+
+    const ws = new WebSocket(`ws://${location.hostname}/ws`);
+    ws.onopen = () => { statusEl.innerText = "Connected to Conductor"; };
+    ws.onclose = () => { statusEl.innerText = "Disconnected"; };
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.cmd === "note" && msg.part == partSelect.value) {
+        playNote(msg.midi, msg.dur);
+      } else if (msg.cmd === "stop") {
+        noteEl.innerText = "STOPPED";
+      }
+    };
+  </script>
+</body>
+</html>
+)rawliteral";
+
+void updateScreen() {
+  tft.fillScreen(TFT_BLACK);
+  tft.setCursor(10, 10);
+  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.println("SCORE CONDUCTOR");
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setCursor(10, 45);
+  tft.printf("WiFi: %s", ssid);
+  tft.setCursor(10, 70);
+  tft.printf("IP: %s", WiFi.softAPIP().toString().c_str());
+
+  tft.setCursor(10, 105);
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.printf("Phones: %d", ws.count());
+
+  tft.setCursor(10, 135);
+  tft.setTextColor(isPlaying ? TFT_GREEN : TFT_RED, TFT_BLACK);
+  tft.println(isPlaying ? "PLAYING (Btn14: Stop)" : "READY (Btn14: Play)");
+}
+
+void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
+  if (type == WS_EVT_CONNECT || type == WS_EVT_DISCONNECT) {
+    updateScreen();
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BTN_PLAY, INPUT_PULLUP);
+  pinMode(TFT_BL, OUTPUT);
+  digitalWrite(TFT_BL, HIGH);
+
+  tft.init();
+  tft.setRotation(1);
+
+  // Allow up to 10 phones to join the SoftAP
+  WiFi.softAP(ssid, password, 1, 0, 10);
+
+  ws.onEvent(onWsEvent);
+  server.addHandler(&ws);
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send_P(200, "text/html", index_html);
+  });
+  server.begin();
+
+  updateScreen();
+}
+
+void loop() {
+  ws.cleanupClients();
+
+  // Button 14 toggles Play / Stop
+  bool btnState = digitalRead(BTN_PLAY);
+  if (lastBtnState == HIGH && btnState == LOW) {
+    delay(50); // simple debounce
+    isPlaying = !isPlaying;
+    if (isPlaying) {
+      playStartTime = millis();
+      nextNoteIndex = 0;
+    } else {
+      ws.textAll("{\"cmd\":\"stop\"}");
+    }
+    updateScreen();
+  }
+  lastBtnState = btnState;
+
+  // Dispatch notes when their timestamp arrives
+  if (isPlaying) {
+    unsigned long elapsed = millis() - playStartTime;
+    while (nextNoteIndex < numNotes && score[nextNoteIndex].startMs <= elapsed) {
+      NoteEvent &n = score[nextNoteIndex];
+      char buf[64];
+      snprintf(buf, sizeof(buf), "{\"cmd\":\"note\",\"part\":%d,\"midi\":%d,\"dur\":%d}", n.part, n.midiNote, n.durMs);
+      ws.textAll(buf);
+      nextNoteIndex++;
+    }
+    if (nextNoteIndex >= numNotes && elapsed > 5000) {
+      isPlaying = false;
+      updateScreen();
+    }
+  }
+}
