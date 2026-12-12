@@ -196,4 +196,4 @@ const NoteEvent carol_i_saw_three_ships_tune_a_keyboard_notes[] = {
   {4, 43, 27117, 1333},
 };
 
-const Carol carol_i_saw_three_ships_tune_a_keyboard = {"I Saw Three Ships Tune A Keyboard", carol_i_saw_three_ships_tune_a_keyboard_notes, sizeof(carol_i_saw_three_ships_tune_a_keyboard_notes) / sizeof(NoteEvent)};
+const Carol carol_i_saw_three_ships_tune_a_keyboard = {"I Saw Three Ships", carol_i_saw_three_ships_tune_a_keyboard_notes, sizeof(carol_i_saw_three_ships_tune_a_keyboard_notes) / sizeof(NoteEvent)};
