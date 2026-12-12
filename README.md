@@ -109,6 +109,21 @@ python midiconvert.py oh-little-town-of-bethlehem.mid --title "O Little Town"
 
 **To remove a carol,** delete both `midi/<name>.mid` and `carol_<name>.h`, then run the converter again.
 
+## Releases
+
+Ready-built binaries are on the [releases page](https://github.com/rockcat/ScoreConductor/releases). To install one without compiling, write the `.bin` file to address `0x0`, for example with Espressif's [web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge.
+
+The version number is in `version.h`. It is shown on the screen next to the battery level and at the bottom of the phone page. To publish a new version:
+
+1. Change the number in `version.h`, then commit, merge into `main` and push.
+2. Run the release script. It needs the [GitHub CLI](https://cli.github.com), signed in.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\release.ps1 -Notes "What changed"
+```
+
+Add `-DryRun` to check and compile without publishing.
+
 ## Troubleshooting
 
 | Problem | Try |
@@ -126,7 +141,9 @@ python midiconvert.py oh-little-town-of-bethlehem.mid --title "O Little Town"
 
 | File | Purpose |
 | --- | --- |
-| `ScoreConductor.ino` | Main program and the phone web page |
+| `ScoreConductor.ino` | Main program |
+| `web_page.h` | The phone web page |
+| `version.h` | Version number |
 | `midi/` | Source MIDI files |
 | `midiconvert.py` | Converts MIDI files into carols |
 | `carol_*.h`, `carols.h` | Converted carols and the playlist. `carols.h` is overwritten by the converter |
@@ -136,6 +153,7 @@ python midiconvert.py oh-little-town-of-bethlehem.mid --title "O Little Town"
 | `nosleep_video.h` | Tiny video that helps keep phones awake |
 | `qrcode.h`, `qrcode.c` | QR code library |
 | `build.ps1` | Compiles and uploads |
+| `release.ps1` | Publishes a release on GitHub |
 
 ## Credits
 
