@@ -5,6 +5,7 @@
 #include "carols.h"
 #include "nosleep_video.h"
 #include "battery.h"
+#include "connectivity_checks.h"
 extern "C" {
   #include "qrcode.h"
 }
@@ -15,9 +16,12 @@ extern "C" {
 #define PIN_POWER_ON 15  // Must be high for the screen to work on battery
 
 #define QR_XPOS 6
+#define QR_WIFI_COLOUR TFT_NAVY    // QR colours must be dark, so phones can scan them
+#define QR_APP_COLOUR  TFT_MAROON
 #define TEXT_XPOS 168
 #define BATTERY_YPOS 102
 
+#define QR_APP_SHOW_MS 20000  // Show the app QR code for this long after a phone joins
 #define LOOP_GAP_MS 1500  // Pause before a carol repeats
 #define MAX_PHONES 10     // The most the ESP32 Wi-Fi network allows
 
@@ -37,6 +41,9 @@ bool showUrlQR = false;     // false = Wi-Fi QR, true = http://192.168.4.1 QR
 bool isPlaying = false;
 unsigned long playStartTime = 0;
 int nextNoteIndex = 0;
+volatile bool phoneJoined = false;  // Set by network events, as below
+bool qrAutoSwitched = false;        // App QR code is showing because a phone joined
+unsigned long qrSwitchedAt = 0;
 volatile bool screenDirty = false;  // Set by network events; loop() does the drawing
 int batteryMv = 0;
 unsigned long lastBatteryCheck = 0;
@@ -292,7 +299,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 </html>
 )rawliteral";
 
-void drawQR(int xOffset, int yOffset, int scale, const char* payload) {
+void drawQR(int xOffset, int yOffset, int scale, const char* payload, uint16_t colour) {
   QRCode qrcode;
   uint8_t qrcodeData[qrcode_getBufferSize(3)];
   qrcode_initText(&qrcode, qrcodeData, 3, ECC_LOW, payload);
@@ -302,7 +309,7 @@ void drawQR(int xOffset, int yOffset, int scale, const char* payload) {
   for (uint8_t y = 0; y < qrcode.size; y++) {
     for (uint8_t x = 0; x < qrcode.size; x++) {
       if (qrcode_getModule(&qrcode, x, y)) {
-        tft.fillRect(xOffset + x * scale, yOffset + y * scale, scale, scale, TFT_BLACK);
+        tft.fillRect(xOffset + x * scale, yOffset + y * scale, scale, scale, colour);
       }
     }
   }
@@ -374,9 +381,10 @@ void updateScreen() {
 
   tft.setTextSize(1);
 
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.setTextColor(TFT_WHITE, showUrlQR ? QR_APP_COLOUR : QR_WIFI_COLOUR);  // Match the QR code
   tft.setCursor(TEXT_XPOS, 115);
   tft.println(showUrlQR ? "QR: 2. App" : "QR: 1. Join WiFi");
+  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   tft.setCursor(TEXT_XPOS, 130);
   tft.println("Long Press: Switch QR");
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
@@ -387,11 +395,11 @@ void updateScreen() {
 
   // Right Half: QR Code (29x29 at scale 5 = 145x145px)
   if (showUrlQR) {
-    drawQR(QR_XPOS, 12, 5, "http://192.168.4.1");
+    drawQR(QR_XPOS, 12, 5, "http://192.168.4.1", QR_APP_COLOUR);
   } else {
     char wifiPayload[80];
     snprintf(wifiPayload, sizeof(wifiPayload), "WIFI:T:WPA;S:%s;P:%s;;", ssid, password);
-    drawQR(QR_XPOS, 12, 5, wifiPayload);
+    drawQR(QR_XPOS, 12, 5, wifiPayload, QR_WIFI_COLOUR);
   }
 }
 
@@ -402,6 +410,31 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventTyp
       client->text(buf);
     screenDirty = true;
   } else if (type == WS_EVT_DISCONNECT) {
+    screenDirty = true;
+  }
+}
+
+void sendPage(AsyncWebServerRequest *request) {
+  if (isAppleCheck(request)) {
+    request->send(200, "text/html", APPLE_SUCCESS);
+  } else {
+    request->send(200, "text/html", index_html);
+  }
+}
+
+// Show the app QR code for a while after a phone joins, then go back to the Wi-Fi one
+void updateAutoQR() {
+  if (phoneJoined) {
+    phoneJoined = false;
+    if (!showUrlQR || qrAutoSwitched) {
+      screenDirty = !showUrlQR || screenDirty;
+      showUrlQR = true;
+      qrAutoSwitched = true;
+      qrSwitchedAt = millis();
+    }
+  } else if (qrAutoSwitched && millis() - qrSwitchedAt > QR_APP_SHOW_MS) {
+    qrAutoSwitched = false;
+    showUrlQR = false;
     screenDirty = true;
   }
 }
@@ -417,15 +450,16 @@ void setup() {
 
   tft.init();
   tft.setRotation(1);
+  WiFi.onEvent([](arduino_event_id_t event) { phoneJoined = true; }, ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED);
   WiFi.softAP(ssid, password, 1, 0, MAX_PHONES);
   dnsServer.start(53, "*", WiFi.softAPIP());
   ws.onEvent(onWsEvent);
   server.addHandler(&ws);
-  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send_P(200, "text/html", index_html);
-  });
+  addConnectivityChecks(server);
+  server.on("/", HTTP_GET, sendPage);
   server.onNotFound([](AsyncWebServerRequest *request) {
-    request->send_P(200, "text/html", index_html);
+    if (isAppleCheck(request)) sendPage(request);
+    else request->send(404);
   });
   server.begin();
   batteryMv = readBatteryMv();
@@ -435,6 +469,7 @@ void setup() {
 void loop() {
   dnsServer.processNextRequest();
   ws.cleanupClients(MAX_PHONES);
+  updateAutoQR();
 
   if (screenDirty) {
     screenDirty = false;
@@ -453,6 +488,7 @@ void loop() {
     modeLongHandled = false;
   } else if (modeBtn == LOW && !modeLongHandled && (millis() - modePressStart > 600)) {
     showUrlQR = !showUrlQR;
+    qrAutoSwitched = false;  // Stay on the code chosen by hand
     modeLongHandled = true;
     updateScreen();
   } else if (lastModeBtn == LOW && modeBtn == HIGH) {

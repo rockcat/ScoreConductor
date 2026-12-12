@@ -18,12 +18,10 @@ A carol repeats until you stop it or move on. The screen also shows the number o
 
 ### On each phone
 
-1. Scan the first QR code to join the Wi-Fi network. If the phone warns that there is no internet, stay connected.
-2. Hold NEXT SONG on the board to show the second QR code, then scan it. You can also type `http://192.168.4.1` into the browser.
+1. Scan the blue QR code to join the Wi-Fi network. If the phone warns that there is no internet, stay connected.
+2. The board switches to the red QR code for 20 seconds when a phone joins. Scan it to open the page. If you miss it, hold NEXT SONG to switch codes. You can also type `http://192.168.4.1` into the browser.
 3. Tap **Tap to Enable Audio** and turn the volume up.
 4. Choose one or more parts. You can change them while a carol is playing.
-
-Use the phone's normal browser rather than the sign-in window that may pop up after joining the Wi-Fi.
 
 The page tries to keep the phone awake. For a performance, it is safer to turn the phone's auto-lock off as well (iPhone: Settings > Display & Brightness > Auto-Lock > Never, with Low Power Mode off).
 
@@ -134,6 +132,7 @@ python midiconvert.py oh-little-town-of-bethlehem.mid --title "O Little Town"
 | `carol_*.h`, `carols.h` | Converted carols and the playlist. `carols.h` is overwritten by the converter |
 | `score_types.h` | Data types shared by the carols |
 | `battery.h` | Battery level |
+| `connectivity_checks.h` | Stops phones opening a sign-in window when they join |
 | `nosleep_video.h` | Tiny video that helps keep phones awake |
 | `qrcode.h`, `qrcode.c` | QR code library |
 | `build.ps1` | Compiles and uploads |
