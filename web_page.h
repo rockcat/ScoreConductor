@@ -11,32 +11,77 @@ const char index_html[] PROGMEM = R"rawliteral(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Carol Player</title>
   <style>
-    body { font-family: sans-serif; background: #101820; color: #fff; text-align: center; padding: 20px; }
-    button { font-size: 1.2rem; font-weight: bold; color: #fff; border: none; border-radius: 10px; }
-    .wide { background: #c0392b; padding: 14px 22px; margin: 10px 0; width: 100%; max-width: 340px; }
-    #songTitle { font-size: 1.3rem; color: #f1c40f; margin: 10px 0; }
-    #status { margin-top: 15px; color: #aaa; }
-    #parts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 340px; margin: 10px auto; }
-    #parts button { background: #2c3e50; color: #9aa7b3; padding: 14px 6px; }
-    #parts button.on { background: #27ae60; color: #fff; }
-    #parts .note { display: block; font-size: 1.8rem; margin-top: 6px; }
+    body { margin: 0; position: relative; min-height: 100vh; box-sizing: border-box; padding: 64px 20px 150px; overflow-x: hidden;
+           font-family: Georgia, 'Times New Roman', serif; text-align: center; color: #fdf6e3;
+           background: linear-gradient(#0b1a33, #16325c 70%, #28507f) fixed; }
+    button { font: inherit; color: #fff; border: none; cursor: pointer; }
+    h1 { margin: 0; font-size: 2.2rem; color: #ffd76a; text-shadow: 0 0 18px #ffb84780; }
+    #songTitle { font-size: 1.3rem; font-style: italic; margin: 6px 0 14px; }
+    #enableBtn { width: 100%; max-width: 340px; padding: 14px; border-radius: 30px; margin-bottom: 16px;
+                 font-size: 1.2rem; font-weight: bold; background: #b3202c; border: 2px solid #ffd76a; }
+    #enableBtn.on { background: #1d6b3a; }
+    #status { margin-top: 14px; color: #c9d8ee; }
+
+    /* Each part is a bauble: dull when off, coloured when chosen, glowing as it sings */
+    #parts { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 18px; width: 290px; margin: 26px auto 18px; }
+    .bauble { position: relative; width: 132px; height: 132px; border-radius: 50%; font-size: 1.15rem; font-weight: bold;
+              color: #c3cfdf; background: #2a4163; border: 2px solid #5d7699; transition: box-shadow .15s; }
+    .bauble::before { content: ''; position: absolute; left: 50%; top: -13px; width: 26px; height: 12px; margin-left: -13px;
+                      border-radius: 4px 4px 0 0; background: #d9a933; }
+    .bauble .note { display: block; font-size: 1.8rem; margin-top: 4px; }
+    .bauble.on { color: #fff; border-color: #ffd76a; text-shadow: 0 1px 3px #0009;
+                 background: radial-gradient(circle at 28% 17%, #fffb, #fff0 15%), var(--colour); }
+    .bauble.singing.on { box-shadow: 0 0 28px 8px #ffe9a8; }
+    [data-part="1"] { --colour: #c22433; }
+    [data-part="2"] { --colour: #1f7a43; }
+    [data-part="3"] { --colour: #a86a0c; }
+    [data-part="4"] { --colour: #6a3aa0; }
+    #allBtn { padding: 12px 34px; border-radius: 30px; font-size: 1.1rem; font-weight: bold;
+              background: #2a4163; border: 2px solid #5d7699; }
+    #allBtn.on { background: #1d6b3a; border-color: #ffd76a; }
+
+    #lights { position: absolute; top: 0; left: 0; width: 100%; height: 50px; }
+    #lights .bulb { animation: twinkle 2.4s infinite alternate; }
+    #scene { position: absolute; bottom: 0; left: 0; width: 100%; height: 130px; z-index: -1; overflow: visible; }
+    .flake { position: fixed; top: -10px; z-index: -1; border-radius: 50%; background: #fff; opacity: .75;
+             animation: fall linear infinite; }
+    @keyframes twinkle { from { opacity: 1; } to { opacity: .35; } }
+    @keyframes fall { to { transform: translate(40px, 105vh); } }
+    @media (prefers-reduced-motion: reduce) { .flake { display: none; } #lights .bulb { animation: none; } }
     #noSleep { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; opacity: 0.01; }
-    #parts #allBtn { grid-column: 1 / 3; }
   </style>
 </head>
 <body>
-  <h2>Carol Choir</h2>
+  <svg id="lights" viewBox="0 0 400 50" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 8 Q50 44 100 8 Q150 44 200 8 Q250 44 300 8 Q350 44 400 8" fill="none" stroke="#1d6b3a" stroke-width="3"/>
+  </svg>
+  <h1>Carol Choir</h1>
   <div id="songTitle">Ready</div>
-  <button id="enableBtn" class="wide">Tap to Enable Audio</button>
-  <div>Choose one or more parts:</div>
+  <button id="enableBtn">Tap to Enable Audio</button>
+  <div>Choose one or more parts</div>
   <div id="parts">
-    <button data-part="1">Soprano<span class="note">--</span></button>
-    <button data-part="2">Alto<span class="note">--</span></button>
-    <button data-part="3">Tenor<span class="note">--</span></button>
-    <button data-part="4">Bass<span class="note">--</span></button>
-    <button id="allBtn">All Parts</button>
+    <button class="bauble" data-part="1">Soprano<span class="note">--</span></button>
+    <button class="bauble" data-part="2">Alto<span class="note">--</span></button>
+    <button class="bauble" data-part="3">Tenor<span class="note">--</span></button>
+    <button class="bauble" data-part="4">Bass<span class="note">--</span></button>
   </div>
+  <button id="allBtn">All Parts</button>
   <div id="status">Connecting...</div>
+  <svg id="scene" viewBox="0 0 400 130" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <g id="tree">
+        <path d="M-4 0h8v10h-8z" fill="#5b3a22"/>
+        <path d="M0 -62 L16 -38 H8 L22 -18 H12 L28 2 H-28 L-12 -18 H-22 L-8 -38 H-16Z" fill="#17512f"/>
+        <path d="M0 -62 L9 -48 Q0 -43 -9 -48Z" fill="#f4f8ff"/>
+      </g>
+    </defs>
+    <path d="M0 80 Q90 35 200 72 T400 58 V130 H0Z" fill="#b9cde6"/>
+    <use href="#tree" x="52" y="66"/>
+    <use href="#tree" transform="translate(92 72) scale(.7)"/>
+    <use href="#tree" x="342" y="72"/>
+    <use href="#tree" transform="translate(300 78) scale(.65)"/>
+    <path d="M0 98 Q110 68 220 98 T400 88 V130 H0Z" fill="#f4f8ff"/>
+  </svg>
   <video id="noSleep" title="Carol Player" playsinline src=")rawliteral" NOSLEEP_VIDEO R"rawliteral("></video>
 
   <script>
@@ -48,6 +93,19 @@ const char index_html[] PROGMEM = R"rawliteral(
     const noSleepEl = document.getElementById('noSleep');
     const allBtn = document.getElementById('allBtn');
     const partBtns = [...document.querySelectorAll('[data-part]')];
+
+    // Decorations: a bulb every quarter loop of the wire, and falling snow
+    const BULB_COLOURS = ['#ff5a5a', '#ffd76a', '#62d98b', '#6db8ff'];
+    const BULB_Y = [26, 31, 26, 13];  // Just below the wire at each quarter
+    document.getElementById('lights').innerHTML += Array.from({ length: 15 }, (_, i) => {
+      return `<ellipse class="bulb" cx="${25 + i * 25}" cy="${BULB_Y[i % 4]}" rx="5" ry="7" fill="${BULB_COLOURS[i % 4]}" style="animation-delay:-${i * 0.7}s"/>`;
+    }).join('');
+    document.body.insertAdjacentHTML('beforeend', Array.from({ length: 24 }, () => {
+      const size = 3 + Math.random() * 5;
+      const secs = 9 + Math.random() * 10;
+      return `<i class="flake" style="left:${Math.random() * 100}%;width:${size}px;height:${size}px;` +
+             `animation-duration:${secs}s;animation-delay:-${Math.random() * secs}s"></i>`;
+    }).join(''));
 
     let audioCtx = null;
     let masterOut = null;
@@ -82,7 +140,9 @@ const char index_html[] PROGMEM = R"rawliteral(
     }
 
     function showNote(part, text) {
-      partBtns[part - 1].querySelector('.note').innerText = text;
+      const btn = partBtns[part - 1];
+      btn.querySelector('.note').innerText = text;
+      btn.classList.toggle('singing', text !== "--");
     }
 
     partBtns.forEach(btn => {
@@ -122,7 +182,7 @@ const char index_html[] PROGMEM = R"rawliteral(
       audioSamples = [];  // The audio clock stops while the sound is paused
       const running = audioCtx.state === 'running';
       enableBtn.innerText = running ? "Audio Enabled ✓" : "Tap to Resume Audio";
-      enableBtn.style.background = running ? "#27ae60" : "#c0392b";
+      enableBtn.classList.toggle('on', running);
     }
 
     // Restart the sound and the keep-awake video, either of which a phone may pause
