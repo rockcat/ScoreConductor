@@ -3,6 +3,7 @@
 #include <ESPAsyncWebServer.h>
 #include <TFT_eSPI.h>
 #include "carols.h"
+#include "version.h"
 #include "web_page.h"
 #include "battery.h"
 #include "connectivity_checks.h"
@@ -20,6 +21,7 @@ extern "C" {
 #define QR_APP_COLOUR  TFT_MAROON
 #define TEXT_XPOS 168
 #define BATTERY_YPOS 102
+#define VERSION_XPOS 283  // Same row as the battery level
 
 #define QR_APP_SHOW_MS 20000  // Show the app QR code for this long after a phone joins
 #define LOOP_GAP_MS 1500  // Pause before a carol repeats
@@ -102,6 +104,9 @@ void drawBattery() {
   tft.setTextColor(colour, TFT_BLACK);
   tft.setCursor(TEXT_XPOS, BATTERY_YPOS);
   tft.printf("Battery: %-9s", level);  // Padded to overwrite the previous text
+  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.setCursor(VERSION_XPOS, BATTERY_YPOS);
+  tft.print("v" APP_VERSION);
 }
 
 void updateScreen() {

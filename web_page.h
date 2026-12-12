@@ -2,6 +2,7 @@
 #pragma once
 #include <Arduino.h>
 #include "nosleep_video.h"
+#include "version.h"
 
 const char index_html[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
@@ -21,6 +22,7 @@ const char index_html[] PROGMEM = R"rawliteral(
                  font-size: 1.2rem; font-weight: bold; background: #b3202c; border: 2px solid #ffd76a; }
     #enableBtn.on { background: #1d6b3a; }
     #status { margin-top: 14px; color: #c9d8ee; }
+    #version { margin-top: 6px; font-size: .8rem; color: #c9d8ee; }
 
     /* Each part is a bauble: dull when off, coloured when chosen, glowing as it sings */
     #parts { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 18px; width: 290px; margin: 26px auto 18px; }
@@ -67,6 +69,7 @@ const char index_html[] PROGMEM = R"rawliteral(
   </div>
   <button id="allBtn">All Parts</button>
   <div id="status">Connecting...</div>
+  <div id="version">Version )rawliteral" APP_VERSION R"rawliteral(</div>
   <svg id="scene" viewBox="0 0 400 130" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
     <defs>
       <g id="tree">
